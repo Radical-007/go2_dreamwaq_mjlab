@@ -1,0 +1,172 @@
+# DreamWaQ reward table for the Unitree Go2 velocity tasks.
+#
+# Consumed by `make_env_cfg` through
+# `go2_dreamwaq/env_cfg.py`.
+#
+# Profiles
+#   paper : augmented DreamWaQ reward profile for Go2. Active by default.
+#   stock : the values the mjlab-based Go2 task shipped with, kept verbatim so a
+#           run can be compared against it or rolled back to it (one line:
+#           `active: stock`, or `reward_profile="stock"` on the builder).
+#
+# Only the knobs listed here are touched.  Robot bindings set by env_cfg.py
+# (foot sites, joint-name stds, gait offsets, command thresholds) are left alone:
+# `params` entries are merged into the term's existing params.
+#
+# weight : multiplier in the total reward; the sign is part of it.
+# params : extra keyword arguments for the reward function.
+#
+# Any reward term that exists on the task but is missing from the active profile
+# is set to weight 0.0, so a profile is a complete description of the reward.
+
+active: paper
+
+# Terms the paper table does not list.  They constrain the MDP (episode
+# termination, joint limits) rather than shaping the gait, so they keep their
+# stock weights under both profiles.  Set them to 0.0 for a literal
+# paper-table-only run.
+safety:
+  is_terminated: -200.0
+  joint_pos_limits: -10.0
+
+profiles:
+
+  # ---------------------------------------------------------------------
+  # DreamWaQ paper table.
+  # ---------------------------------------------------------------------
+  paper:
+
+    # --- velocity tracking (exp form) ----------------------------------
+    # exp(-4 * ||v_cmd_xy - v_xy||^2)  <=>  exp(-e^2 / std^2) with std = 0.5
+    track_linear_velocity:  # track_linear_velocity和track_angular_velocity的std都从0.5变成0.3
+      weight: 1.0
+      # z_error_weight 0: the paper penalizes v_z separately, see below.
+      params: {std: 0.3, z_error_weight: 0.0}
+
+    # exp(-4 * (w_cmd_z - w_z)^2)
+    track_angular_velocity:
+      weight: 0.6  #原先0.5
+      params: {std: 0.3, xy_error_weight: 0.0}
+
+    # --- single-axis velocity / rate penalties -------------------------
+    base_lin_vel_z_l2:        # v_z^2
+      weight: -2.0
+
+    body_ang_vel:             # ||w_xy||^2, base_link
+      weight: -0.05
+
+    # --- attitude ------------------------------------------------------
+    # |g|^2, implemented as g_x^2 + g_y^2 (the z component is ~1 upright and
+    # would only add a constant offset to every episode).
+    body_orientation_l2:
+      weight: -0.2
+
+    # Engineering additions for the Go2; this is an augmented paper profile.
+    pose:
+      weight: 0.3   #原先0.15
+    # angular_momentum:  四足不用
+    #   weight: 0
+    foot_slip:
+      weight: -0.1
+    soft_landing:
+      weight: -5.0e-4
+    stand_still:
+      weight: -0.3 # 原先-0.15
+    stand_still_velocity:
+      weight: -1.0
+      params: {command_name: twist, command_threshold: 0.1, linear_weight: 1.0, yaw_weight: 0.25}
+    # foot_gait:
+    #   weight: 0.3 #原先0.15
+    feet_air_time:
+      weight: 0.5   
+      params:
+        sensor_name: feet_ground_contact
+        threshold: 0.2
+        command_name: twist
+        command_threshold: 0.1
+
+
+    # --- joint-level effort --------------------------------------------
+    joint_acc_l2:             # ||qdd||^2
+      weight: -2.5e-7
+
+    joint_power:              # sum(|tau| * |qdot|)
+      weight: -2.0e-5
+
+    # --- body height ---------------------------------------------------
+    # (h_des - h)^2 with h_des = the Go2 standing height from INIT_STATE.
+    base_height:
+      weight: -1.0
+      params: {target_height: 0.32, sensor_name: terrain_scan}
+
+    # --- foot clearance ------------------------------------------------
+    # (p_des_z - p_z)^2 * ||v_foot_xy||, per foot, summed.    权重改了   target_height从0.1
+    foot_clearance:
+      weight: -0.02  #原先0.01
+      params: {target_height: 0.10, square_error: true, sensor_name: terrain_scan}
+
+    # --- action regularity ---------------------------------------------
+    action_rate_l2:           # (a_t - a_{t-1})^2
+      weight: -0.01
+
+    action_smoothness_second_order:   # (a_t - 2 a_{t-1} + a_{t-2})^2
+      weight: -0.01
+
+    power_distribution:       # var(tau * qdot)^2
+      weight: -1.0e-5
+
+  # ---------------------------------------------------------------------
+  # Project stock table (mjlab Go2 velocity baseline), for comparison and
+  # rollback only.  These are the values that were hard-coded in
+  # velocity_env_cfg.py / go2/env_cfgs.py / dreamwaq_env_cfg.py.
+  # ---------------------------------------------------------------------
+  stock:
+    # e^2 / std^2 with std = sqrt(0.25); v_z error folded in with factor 2.
+    track_linear_velocity:
+      weight: 1.0
+      params: {std: 0.5, z_error_weight: 2.0}
+
+    # std = sqrt(0.5); w_xy error folded in with factor 0.05.
+    track_angular_velocity:
+      weight: 1.0
+      params: {std: 0.7071067811865476, xy_error_weight: 0.05}
+
+    body_orientation_l2:
+      weight: -1.0
+
+    pose:                     # not in the DreamWaQ paper table
+      weight: 1.0
+
+    body_ang_vel:
+      weight: -0.05
+
+    angular_momentum:         # not in the DreamWaQ paper table
+      weight: -0.025
+
+    joint_acc_l2:
+      weight: -2.5e-7
+
+    action_rate_l2:
+      weight: -0.05
+
+    foot_gait:                # not in the DreamWaQ paper table
+      weight: 0.5
+
+    foot_clearance:
+      weight: -1.0
+      params: {target_height: 0.10, square_error: false}
+
+    foot_slip:                # not in the DreamWaQ paper table
+      weight: -0.25
+
+    soft_landing:             # not in the DreamWaQ paper table
+      weight: -1.0e-3
+
+    stand_still:              # not in the DreamWaQ paper table
+      weight: -1.0
+
+    action_smoothness_second_order:
+      weight: -0.01
+
+    power_distribution:
+      weight: -1.0e-5
